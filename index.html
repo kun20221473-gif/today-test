@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <!-- Google Fonts Inter & Noto Sans KR -->
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Google OAuth Client Library -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script>
     tailwind.config = {
       theme: {
@@ -70,9 +72,13 @@
 
       <!-- Settings & Controls -->
       <div class="flex items-center gap-2">
+        <button id="googleLoginBtn" onclick="handleGoogleAuth()" class="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-3 py-2 rounded-lg text-sm transition font-medium shadow-sm">
+          <i class="fa-brands fa-google"></i>
+          <span id="loginBtnText">Google 로그인 연동</span>
+        </button>
         <button id="toggleSettingsBtn" onclick="toggleSettingsModal()" class="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg text-sm transition border border-slate-700">
           <i class="fa-solid fa-gear text-slate-400"></i>
-          <span>연동 설정</span>
+          <span>설정</span>
         </button>
         <button onclick="fetchTasks()" class="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg text-sm transition border border-slate-700" title="새로고침">
           <i class="fa-solid fa-arrows-rotate text-slate-400"></i>
@@ -250,27 +256,21 @@
     </div>
   </div>
 
-  <!-- Modal: Settings (GAS Web App & Gemini API Key) -->
+  <!-- Modal: Settings (Gemini API Key) -->
   <div id="settingsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
     <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
       <div class="flex justify-between items-center border-b pb-3">
         <h3 class="font-bold text-lg text-slate-900 flex items-center gap-2">
-          <i class="fa-solid fa-sliders text-blue-600"></i> 연동 설정 (API & GAS)
+          <i class="fa-solid fa-sliders text-blue-600"></i> 연동 설정
         </h3>
         <button onclick="toggleSettingsModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
       </div>
 
       <div class="space-y-4">
         <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Google Apps Script (GAS) 웹앱 URL</label>
-          <input type="text" id="settingGasUrl" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
-          <p class="text-[11px] text-slate-400 mt-1">입력하지 않으면 데모용 샘플 데이터로 작동합니다.</p>
-        </div>
-
-        <div>
           <label class="block text-xs font-semibold text-slate-700 mb-1">Gemini API Key (선택)</label>
           <input type="password" id="settingGeminiApiKey" placeholder="AI-zaSy..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
-          <p class="text-[11px] text-slate-400 mt-1">공란 시 Canvas 내장 Gemini 서비스 API가 자동 호출됩니다.</p>
+          <p class="text-[11px] text-slate-400 mt-1">입력 시 직접 발급한 Key로 AI 추천이 작동합니다.</p>
         </div>
       </div>
 
@@ -283,12 +283,16 @@
 
   <!-- JavaScript App Logic -->
   <script>
-    // State Variables
+    const CLIENT_ID = '976721809645-9a9uljkcj13e3m3e6uqlrlbvtd0vvnvn.apps.googleusercontent.com';
+    const SCOPES = 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file';
+
+    let tokenClient;
+    let accessToken = localStorage.getItem('google_access_token') || null;
+    let spreadsheetId = localStorage.getItem('google_spreadsheet_id') || null;
     let tasks = [];
-    let gasWebUrl = localStorage.getItem('gasWebUrl') || '';
     let geminiApiKey = localStorage.getItem('geminiApiKey') || '';
 
-    // Sample Fallback Data (Student Categories)
+    // Sample Fallback Data
     const sampleTasks = [
       { id: '1', title: '알고리즘 과제 제출', dueDate: getFormattedDate(0, '23:59'), category: '과제', status: '예정', estimatedTime: '2시간' },
       { id: '2', title: '운영체제 중간고사 공부', dueDate: getFormattedDate(2, '10:00'), category: '시험 준비', status: '진행중', estimatedTime: '3시간' },
@@ -296,7 +300,6 @@
       { id: '4', title: '동아리 신입부원 환영회', dueDate: getFormattedDate(7, '19:00'), category: '개인', status: '예정', estimatedTime: '2시간' }
     ];
 
-    // Helper for sample date calculation
     function getFormattedDate(daysFromNow, timeStr) {
       const d = new Date();
       d.setDate(d.getDate() + daysFromNow);
@@ -304,50 +307,181 @@
       return `${datePart} ${timeStr}`;
     }
 
-    // Initialize App
+    // Initialize App & GIS
     window.onload = function() {
-      // Load saved settings to modal inputs
-      document.getElementById('settingGasUrl').value = gasWebUrl;
       document.getElementById('settingGeminiApiKey').value = geminiApiKey;
 
-      // Set default datetime to today 18:00
       const now = new Date();
       now.setHours(18, 0, 0, 0);
       document.getElementById('taskDueDate').value = now.toISOString().slice(0, 16);
 
-      // Fetch Tasks
-      fetchTasks();
+      // Google Identity Services (GIS) 초기화
+      if (window.google) {
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: CLIENT_ID,
+          scope: SCOPES,
+          callback: async (response) => {
+            if (response.error !== undefined) {
+              showAlert('Google 인증에 실패했습니다.', 'error');
+              return;
+            }
+            accessToken = response.access_token;
+            localStorage.setItem('google_access_token', accessToken);
+            updateLoginUI(true);
+            await setupSpreadsheetAndFetch();
+          },
+        });
+      }
+
+      if (accessToken) {
+        updateLoginUI(true);
+        fetchTasks();
+      } else {
+        tasks = [...sampleTasks];
+        renderTasks();
+        showAlert('Google 로그인 버튼을 누르면 구글 드라이브에 시트가 자동 생성·연동됩니다.', 'info', true);
+      }
     };
+
+    function updateLoginUI(isLoggedIn) {
+      const btnText = document.getElementById('loginBtnText');
+      const loginBtn = document.getElementById('googleLoginBtn');
+      if (isLoggedIn) {
+        btnText.textContent = 'Google 연동 완료';
+        loginBtn.className = "flex items-center gap-2 bg-emerald-600 text-white px-3 py-2 rounded-lg text-sm transition font-medium shadow-sm";
+      }
+    }
+
+    // Google Login Handler
+    function handleGoogleAuth() {
+      if (!CLIENT_ID || CLIENT_ID.includes('YOUR_GOOGLE_CLIENT_ID')) {
+        showAlert('코드 상의 CLIENT_ID 설정이 필요합니다.', 'error');
+        return;
+      }
+      if (tokenClient) {
+        tokenClient.requestAccessToken({ prompt: 'consent' });
+      } else {
+        showAlert('Google SDK 로딩 중입니다. 잠시 후 다시 시도해 주세요.', 'error');
+      }
+    }
+
+    // 자동 시트 검색/생성 및 초기 데이터 등록
+    async function setupSpreadsheetAndFetch() {
+      try {
+        showAlert('구글 드라이브 연동 시트를 확인 중입니다...', 'info');
+
+        // 1. 기존 생성된 시트 검색
+        if (!spreadsheetId) {
+          const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='오늘뭐해_TaskManager'&mimeType='application/vnd.google-apps.spreadsheet'&trashed=false`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          const searchData = await searchRes.json();
+
+          if (searchData.files && searchData.files.length > 0) {
+            spreadsheetId = searchData.files[0].id;
+          } else {
+            // 2. 시트가 없을 경우 자동 신규 생성
+            showAlert('새로운 구글 시트를 자동으로 생성하는 중입니다...', 'info');
+            const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                properties: { title: '오늘뭐해_TaskManager' },
+                sheets: [{ properties: { title: 'Tasks' } }]
+              })
+            });
+            const createData = await createRes.json();
+            spreadsheetId = createData.spreadsheetId;
+
+            // 헤더 행 삽입
+            await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A1:F1?valueInputOption=USER_ENTERED`, {
+              method: 'PUT',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                values: [['ID', 'Title', 'DueDate', 'Category', 'Status', 'EstimatedTime']]
+              })
+            });
+          }
+          localStorage.setItem('google_spreadsheet_id', spreadsheetId);
+        }
+
+        fetchTasks();
+      } catch (err) {
+        console.error(err);
+        showAlert('시트 연동 중 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    // Tasks 불러오기 (Sheets API 사용)
+    async function fetchTasks() {
+      if (!accessToken || !spreadsheetId) {
+        tasks = [...sampleTasks];
+        renderTasks();
+        return;
+      }
+
+      try {
+        showAlert('구글 시트에서 할 일을 불러오는 중...', 'info');
+        const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A2:F100`, {
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+
+        if (res.status === 401) {
+          // Access Token 만료 시 다시 로그인 요청
+          localStorage.removeItem('google_access_token');
+          updateLoginUI(false);
+          showAlert('인증이 만료되었습니다. 다시 로그인해 주세요.', 'error');
+          return;
+        }
+
+        const data = await res.json();
+        if (data.values) {
+          tasks = data.values.map(row => ({
+            id: row[0],
+            title: row[1],
+            dueDate: row[2],
+            category: row[3],
+            status: row[4],
+            estimatedTime: row[5]
+          }));
+        } else {
+          tasks = [];
+        }
+        renderTasks();
+        showAlert('구글 시트와 실시간 연동되었습니다.', 'success');
+      } catch (err) {
+        console.error(err);
+        tasks = [...sampleTasks];
+        renderTasks();
+      }
+    }
 
     // Modal Handlers
     function toggleSettingsModal() {
-      const modal = document.getElementById('settingsModal');
-      modal.classList.toggle('hidden');
+      document.getElementById('settingsModal').classList.toggle('hidden');
     }
 
     function toggleAddTaskModal() {
-      const modal = document.getElementById('addTaskModal');
-      modal.classList.toggle('hidden');
+      document.getElementById('addTaskModal').classList.toggle('hidden');
     }
 
     function toggleAiModal() {
-      const modal = document.getElementById('aiModal');
-      modal.classList.toggle('hidden');
+      document.getElementById('aiModal').classList.toggle('hidden');
     }
 
     function saveSettings() {
-      gasWebUrl = document.getElementById('settingGasUrl').value.trim();
       geminiApiKey = document.getElementById('settingGeminiApiKey').value.trim();
-
-      localStorage.setItem('gasWebUrl', gasWebUrl);
       localStorage.setItem('geminiApiKey', geminiApiKey);
-
       toggleSettingsModal();
-      showAlert('연동 설정이 저장되었습니다.', 'success');
-      fetchTasks();
+      showAlert('설정이 저장되었습니다.', 'success');
     }
 
-    // Alert helper
     function showAlert(msg, type = 'info', persistent = false) {
       const alertBox = document.getElementById('statusAlert');
       const alertText = document.getElementById('statusAlertText');
@@ -359,12 +493,7 @@
 
       alertText.textContent = msg;
 
-      // Clear existing timeout if any
-      if (window.alertTimeout) {
-        clearTimeout(window.alertTimeout);
-      }
-
-      // persistent 옵션이 true이거나 success가 아닌 경우(미연동/에러)는 지속적으로 노출
+      if (window.alertTimeout) clearTimeout(window.alertTimeout);
       if (!persistent && type === 'success') {
         window.alertTimeout = setTimeout(() => { hideStatusAlert(); }, 4000);
       }
@@ -374,31 +503,25 @@
       document.getElementById('statusAlert').classList.add('hidden');
     }
 
-    // Parse Due Date Safely
     function parseDueDate(raw) {
       if (!raw) return null;
       let str = String(raw).trim();
-
-      // "2026-11-30 9:00" -> "2026-11-30T09:00" 형태로 정규화
       const match = str.match(/^(\d{4}-\d{1,2}-\d{1,2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
       if (match) {
         const [, datePart, hh, mm, ss = "00"] = match;
         const [y, m, d] = datePart.split("-").map(v => v.padStart(2, "0"));
         str = `${y}-${m}-${d}T${hh.padStart(2, "0")}:${mm}:${ss}`;
       }
-
       const parsed = new Date(str);
       return isNaN(parsed.getTime()) ? null : parsed;
     }
 
-    // D-Day & Urgency Logic
     function calculateDDay(dueDateStr) {
       const due = parseDueDate(dueDateStr);
       if (!due) return { text: 'D-?', days: 99, colorClass: 'bg-slate-200 text-slate-700 border-slate-300' };
       
       const now = new Date();
       now.setHours(0,0,0,0);
-      
       const dueDayOnly = new Date(due);
       dueDayOnly.setHours(0,0,0,0);
 
@@ -408,50 +531,11 @@
       if (diffDays < 0) {
         return { text: `D+${Math.abs(diffDays)}`, days: diffDays, colorClass: 'bg-rose-600 text-white border-rose-700 font-bold', border: 'border-l-4 border-l-rose-600' };
       } else if (diffDays >= 0 && diffDays <= 2) {
-        // Red Theme (D-0 ~ D-2)
         return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-rose-500 text-white border-rose-600 font-bold', border: 'border-l-4 border-l-rose-500' };
       } else if (diffDays >= 3 && diffDays <= 6) {
-        // Orange Theme (D-3 ~ D-6)
         return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-amber-500 text-white border-amber-600 font-bold', border: 'border-l-4 border-l-amber-500' };
       } else {
-        // Blue Theme (D-7+)
         return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-blue-500 text-white border-blue-600 font-bold', border: 'border-l-4 border-l-blue-500' };
-      }
-    }
-
-    // Fetch Tasks from GAS or Fallback
-    async function fetchTasks() {
-      if (!gasWebUrl) {
-        showAlert('GAS URL이 등록되지 않아 샘플 데이터 모드로 동작합니다.', 'info', true);
-        tasks = [...sampleTasks];
-        renderTasks();
-        return;
-      }
-
-      try {
-        showAlert('구글 시트에서 할 일을 불러오는 중...', 'info');
-        // Handle potential Google Redirects
-        const fetchUrl = `${gasWebUrl}?action=getTasks`;
-        const res = await fetch(fetchUrl, { redirect: 'follow' });
-        
-        if (!res.ok) {
-          throw new Error(`HTTP Error Status: ${res.status}`);
-        }
-
-        const json = await res.json();
-        
-        if (json.status === 'success' && Array.isArray(json.data)) {
-          tasks = json.data;
-          renderTasks();
-          showAlert('구글 시트의 최신 목록을 불러왔습니다.', 'success');
-        } else {
-          throw new Error('JSON 응답 형식 오류: ' + JSON.stringify(json));
-        }
-      } catch (err) {
-        console.warn('GAS Fetch failed, using fallback:', err);
-        showAlert(`GAS 연결 실패: 웹앱 액세스 권한(모든 사용자) 및 시트 탭 이름(Tasks)을 확인해 주세요.`, 'error', true);
-        tasks = [...sampleTasks];
-        renderTasks();
       }
     }
 
@@ -469,7 +553,7 @@
         return matchCat && matchStat;
       });
 
-      // '완료' 항목을 아래쪽으로 배치 정렬
+      // '완료' 항목을 아래쪽으로 정렬
       filtered.sort((a, b) => {
         if (a.status === '완료' && b.status !== '완료') return 1;
         if (a.status !== '완료' && b.status === '완료') return -1;
@@ -496,18 +580,14 @@
           ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth()+1).padStart(2,'0')}-${String(parsedDate.getDate()).padStart(2,'0')} ${String(parsedDate.getHours()).padStart(2,'0')}:${String(parsedDate.getMinutes()).padStart(2,'0')}` 
           : (task.dueDate || '일시 미지정');
 
-        // 진행 상태별 동적 스타일 구성
         let statusCardStyle = '';
         let titleStyle = 'font-bold text-slate-900 text-base leading-snug break-all';
 
         if (task.status === '진행중') {
-          // 진행중 > 선명한 브랜드/강조 테두리(1.5px solid #3B82F6) + 입체 그림자(box-shadow)
           statusCardStyle = 'bg-white border-[1.5px] border-[#3B82F6] shadow-md shadow-blue-500/10';
         } else if (task.status === '예정') {
-          // 예정 > 카드 배경 연한 회색(F4F5F7)
           statusCardStyle = 'bg-[#F4F5F7] border border-slate-200/80 shadow-sm';
         } else if (task.status === '완료') {
-          // 완료 > 카드 배경 연한 회색(#F1F5F9) + 투명도 0.68 + 제목 취소선 추가
           statusCardStyle = 'bg-[#F1F5F9] opacity-[0.68] border border-slate-200/80 shadow-sm';
           titleStyle += ' line-through text-slate-400';
         } else {
@@ -546,7 +626,7 @@
     async function handleAddTask(e) {
       e.preventDefault();
       const title = document.getElementById('taskTitle').value.trim();
-      const dueDateVal = document.getElementById('taskDueDate').value; // YYYY-MM-THH:mm
+      const dueDateVal = document.getElementById('taskDueDate').value;
       const category = document.getElementById('taskCategory').value;
       const status = document.getElementById('taskStatus').value;
       const estimatedTime = document.getElementById('taskEstimatedTime').value.trim() || '1시간';
@@ -556,9 +636,7 @@
         return;
       }
 
-      // Format date for GS: YYYY-MM-DD HH:mm
       const formattedDueDate = dueDateVal.replace('T', ' ');
-
       const newTask = {
         id: Date.now().toString(),
         title,
@@ -568,70 +646,61 @@
         estimatedTime
       };
 
-      // Local optimistic update
       tasks.unshift(newTask);
       renderTasks();
       document.getElementById('addTaskForm').reset();
-      
-      // Close Modal
       toggleAddTaskModal();
-      
-      // Reset datetime default
-      const now = new Date();
-      now.setHours(18, 0, 0, 0);
-      document.getElementById('taskDueDate').value = now.toISOString().slice(0, 16);
 
-      if (!gasWebUrl) {
-        showAlert('새 할 일이 추가되었습니다 (로컬 테스트)', 'success');
-        return;
-      }
-
-      try {
-        const btn = document.getElementById('submitBtn');
-        btn.disabled = true;
-        btn.innerText = '저장 중...';
-
-        await fetch(gasWebUrl, {
-          method: 'POST',
-          mode: 'no-cors', // Standard GAS Web App CORS workaround
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'addTask', task: newTask })
-        });
-
-        showAlert('구글 시트에 성공적으로 저장되었습니다.', 'success');
-      } catch (err) {
-        console.error('GAS Save Error:', err);
-        showAlert('구글 시트 저장 실패 (로컬 데이터만 반영됨)', 'error');
-      } finally {
-        const btn = document.getElementById('submitBtn');
-        btn.disabled = false;
-        btn.innerHTML = `<i class="fa-solid fa-plus"></i> <span>등록하기</span>`;
+      if (accessToken && spreadsheetId) {
+        try {
+          await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A:F:append?valueInputOption=USER_ENTERED`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              values: [[newTask.id, newTask.title, newTask.dueDate, newTask.category, newTask.status, newTask.estimatedTime]]
+            })
+          });
+          showAlert('구글 시트에 동기화되었습니다.', 'success');
+        } catch (err) {
+          console.error(err);
+        }
+      } else {
+        showAlert('할 일이 추가되었습니다 (로컬 저장)', 'success');
       }
     }
 
-    // Update Status
+    // Update Task Status
     async function updateTaskStatus(id, newStatus) {
       const task = tasks.find(t => t.id === id);
       if (task) {
         task.status = newStatus;
         renderTasks();
 
-        if (gasWebUrl) {
+        if (accessToken && spreadsheetId) {
+          // 시트 전체 갱신
+          const rawValues = tasks.map(t => [t.id, t.title, t.dueDate, t.category, t.status, t.estimatedTime]);
+          rawValues.unshift(['ID', 'Title', 'DueDate', 'Category', 'Status', 'EstimatedTime']);
+
           try {
-            await fetch(gasWebUrl, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'updateStatus', id, status: newStatus })
+            await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A1:F${rawValues.length}?valueInputOption=USER_ENTERED`, {
+              method: 'PUT',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ values: rawValues })
             });
-          } catch(e) {
-            console.error(e);
+          } catch (err) {
+            console.error(err);
           }
         }
       }
     }
 
-    // Run Gemini AI Priority Schedule
+    // Gemini AI Priority Schedule
     async function runAiPriority() {
       const availableTime = document.getElementById('availableTime').value.trim() || '4시간';
       const activeTasks = tasks.filter(t => t.status !== '완료');
@@ -656,7 +725,6 @@
         </div>
       `;
 
-      // Construct Prompt
       const systemPrompt = `당신은 세계 최고의 개인 생산성 관리 AI 코치입니다.
 사용자의 할 일 목록과 오늘 가용 시간을 바탕으로 오늘 당장 실행해야 하는 최적의 우선순위 스케줄을 만들어주세요.
 
@@ -667,57 +735,43 @@ JSON 스키마:
     "order": 1,
     "taskTitle": "할 일 제목",
     "allocatedTime": "배정 소요시간(예: 1시간)",
-    "importance": 3, // 1~3 (1: 보통, 2: 중요, 3: 매우 중요)
+    "importance": 3,
     "reason": "추천 사유 및 실행 팁 한 줄 요약"
   }
 ]`;
 
       const userPrompt = `오늘 사용 가능한 가용 시간: ${availableTime}
 현재 등록된 할 일 목록:
-${JSON.stringify(activeTasks, null, 2)}
-
-우선순위 결정 규칙:
-1. D-Day 긴급도 (D-0, D-1 최우선)
-2. 중요도 및 마감 시각
-3. 오늘 가용 시간 내에 수행 가능한 현실적인 배치`;
+${JSON.stringify(activeTasks, null, 2)}`;
 
       try {
         const apiKeyParam = geminiApiKey || '';
         const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKeyParam}`;
 
-        const payload = {
-          contents: [{ parts: [{ text: userPrompt }] }],
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          generationConfig: {
-            responseMimeType: "application/json"
-          }
-        };
-
         const response = await fetch(apiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: userPrompt }] }],
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            generationConfig: { responseMimeType: "application/json" }
+          })
         });
 
-        if (!response.ok) {
-          throw new Error(`API HTTP error status: ${response.status}`);
-        }
+        if (!response.ok) throw new Error(`API HTTP error: ${response.status}`);
 
         const data = await response.json();
         const jsonText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-        if (!jsonText) throw new Error('AI 응답이 올바르지 않습니다.');
+        if (!jsonText) throw new Error('AI 응답 오류');
 
         const scheduleList = JSON.parse(jsonText);
         renderAiSchedule(scheduleList);
-
         aiStatusBadge.textContent = 'AI 추천 완료';
         showAlert('AI가 오늘의 최적 스케줄을 생성했습니다!', 'success');
 
       } catch (err) {
         console.error('Gemini API Error:', err);
-        showAlert('Gemini API 호출 실패. 로컬 추천 로직으로 대체합니다.', 'error');
-        // Fallback Rule-based AI Recommendation
+        showAlert('로컬 추천 로직으로 대체합니다.', 'error');
         renderAiFallbackSchedule(activeTasks);
         aiStatusBadge.textContent = '기본 추천 완료';
       } finally {
@@ -726,13 +780,11 @@ ${JSON.stringify(activeTasks, null, 2)}
       }
     }
 
-    // Render AI Generated Schedule
     function renderAiSchedule(schedule) {
       const container = document.getElementById('aiScheduleList');
       container.innerHTML = '';
 
       schedule.forEach(item => {
-        // Find matching task for metadata
         const origTask = tasks.find(t => t.title === item.taskTitle) || {};
         const dDayInfo = calculateDDay(origTask.dueDate || '');
         const stars = '★'.repeat(item.importance || 2);
@@ -761,17 +813,14 @@ ${JSON.stringify(activeTasks, null, 2)}
             <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i>${escapeHtml(item.reason || '마감일 및 중요도에 따른 추천')}
           </p>
         `;
-
         container.appendChild(card);
       });
     }
 
-    // Fallback AI Schedule renderer
     function renderAiFallbackSchedule(activeTasks) {
       const container = document.getElementById('aiScheduleList');
       container.innerHTML = '';
 
-      // Sort by D-day (Urgency)
       const sorted = [...activeTasks].sort((a,b) => {
         return calculateDDay(a.dueDate).days - calculateDDay(b.dueDate).days;
       });
@@ -798,7 +847,6 @@ ${JSON.stringify(activeTasks, null, 2)}
       });
     }
 
-    // Utility: HTML Escape
     function escapeHtml(str) {
       if(!str) return '';
       return str.replace(/&/g, "&amp;")
