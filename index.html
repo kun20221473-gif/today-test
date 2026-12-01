@@ -575,22 +575,28 @@
       document.getElementById('statusAlert').classList.add('hidden');
     }
 
+    /**
+     * [날짜 파싱 방어 코드]
+     * 구글 시트 또는 입력 폼에서 넘어온 다양한 날짜 서식(YYYY-MM-DD HH:mm, ISO 등)을
+     * 브라우저/타임존 이슈 없이 안전하게 Date 객체로 변환하고 타임스탬프를 반환합니다.
+     */
     function parseDueDate(raw) {
       if (!raw) return null;
       let str = String(raw).trim();
-      const match = str.match(/^(\d{4}-\d{1,2}-\d{1,2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+      
+      // YYYY-MM-DD HH:mm 또는 YYYY-MM-DD HH:mm:ss 형식 처리
+      const match = str.match(/^(\d{4})-\d{1,2}-\d{1,2}[T\s]+\d{1,2}:\d{2}(?::\d{2})?/);
       if (match) {
-        const [, datePart, hh, mm, ss = "00"] = match;
-        const [y, m, d] = datePart.split("-").map(v => v.padStart(2, "0"));
-        str = `${y}-${m}-${d}T${hh.padStart(2, "0")}:${mm}:${ss}`;
+        str = str.replace(' ', 'T');
       }
+      
       const parsed = new Date(str);
       return isNaN(parsed.getTime()) ? null : parsed;
     }
 
     function calculateDDay(dueDateStr) {
       const due = parseDueDate(dueDateStr);
-      if (!due) return { text: 'D-?', days: 99, colorClass: 'bg-slate-200 text-slate-700 border-slate-300' };
+      if (!due) return { text: 'D-?', days: 999999, colorClass: 'bg-slate-200 text-slate-700 border-slate-300' };
       
       const now = new Date();
       now.setHours(0,0,0,0);
@@ -626,6 +632,36 @@
       }
     }
 
+    /**
+     * [마감일순 정렬 핵심 함수]
+     * 원본 `tasks` 배열을 변형시키지 않도록 복사본(`[...items]`)을 사용합니다.
+     * 
+     * [정렬 규칙]
+     * 1. 진행상태 '완료' 항목: 최하단 배치 (사용자가 완료된 항목보다 남은 할 일을 우선 확인하기 위함)
+     * 2. 미완료 항목 간 정렬:
+     *    - 이미 지난 마감일(D+n, 과거 시간): 가장 시급한 항목으로 간주하여 상단에 배치하며, 지연된 순서대로 정렬
+     *    - 마감 미지정 항목: 유효한 마감일을 가진 항목들 아래(최하단 근처) 배치
+     *    - 마감일이 같은 날인 경우: 마감 시간(HH:mm)이 빠른 순서로 오름차순 정렬
+     */
+    function sortTasksByDueDate(items) {
+      return [...items].sort((a, b) => {
+        // [규칙 1] '완료' 상태 항목은 항상 맨 아래로 이동
+        if (a.status === '완료' && b.status !== '완료') return 1;
+        if (a.status !== '완료' && b.status === '완료') return -1;
+
+        const dateA = parseDueDate(a.dueDate);
+        const dateB = parseDueDate(b.dueDate);
+
+        // [규칙 2] 마감 미지정 항목 처리: 유효한 날짜가 없는 항목은 맨 아래로 보냄
+        if (!dateA && !dateB) return 0;
+        if (!dateA) return 1;
+        if (!dateB) return -1;
+
+        // [규칙 3] 타임스탬프(getTime) 비교를 통한 오름차순 정렬 (남은 시간이 적거나 마감 시각이 빠른 순)
+        return dateA.getTime() - dateB.getTime();
+      });
+    }
+
     // Render Tasks on Main Container
     function renderTasks() {
       closeAllTaskMenus();
@@ -635,22 +671,19 @@
 
       container.innerHTML = '';
 
+      // 1. 카테고리 및 진행상태 필터링
       let filtered = tasks.filter(t => {
         const matchCat = categoryFilter === 'ALL' || t.category === categoryFilter;
         const matchStat = statusFilter === 'ALL' || t.status === statusFilter;
         return matchCat && matchStat;
       });
 
-      // '완료' 항목을 아래쪽으로 정렬
-      filtered.sort((a, b) => {
-        if (a.status === '완료' && b.status !== '완료') return 1;
-        if (a.status !== '완료' && b.status === '완료') return -1;
-        return 0;
-      });
+      // 2. 필터 적용 후 마감 임박순 정렬 유지 (원본 배열 변이 방지)
+      const sortedTasks = sortTasksByDueDate(filtered);
 
-      document.getElementById('taskCountBadge').textContent = `${filtered.length}개`;
+      document.getElementById('taskCountBadge').textContent = `${sortedTasks.length}개`;
 
-      if (filtered.length === 0) {
+      if (sortedTasks.length === 0) {
         container.innerHTML = `
           <div class="text-center py-16 text-slate-400">
             <i class="fa-solid fa-inbox text-4xl mb-3 text-slate-300"></i>
@@ -661,7 +694,7 @@
         return;
       }
 
-      filtered.forEach(task => {
+      sortedTasks.forEach(task => {
         const dDayInfo = calculateDDay(task.dueDate);
         const parsedDate = parseDueDate(task.dueDate);
         const dateDisplayStr = parsedDate 
@@ -954,13 +987,15 @@ ${JSON.stringify(activeTasks, null, 2)}`;
       });
     }
 
+    /**
+     * AI 실패 시 로컬 Fallback 추천 스케줄 렌더링
+     * 마감일순 정렬 함수를 활용합니다.
+     */
     function renderAiFallbackSchedule(activeTasks) {
       const container = document.getElementById('aiScheduleList');
       container.innerHTML = '';
 
-      const sorted = [...activeTasks].sort((a,b) => {
-        return calculateDDay(a.dueDate).days - calculateDDay(b.dueDate).days;
-      });
+      const sorted = sortTasksByDueDate(activeTasks);
 
       sorted.forEach((task, idx) => {
         const dDayInfo = calculateDDay(task.dueDate);
