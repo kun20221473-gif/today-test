@@ -111,7 +111,7 @@
 
         <!-- Popup Action Buttons -->
         <div class="flex items-center gap-2 w-full sm:w-auto">
-          <button onclick="toggleAddTaskModal()" class="flex-1 sm:flex-none justify-center flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition shadow-sm shadow-blue-200">
+          <button onclick="toggleAddTaskModal('create')" class="flex-1 sm:flex-none justify-center flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition shadow-sm shadow-blue-200">
             <i class="fa-solid fa-plus"></i>
             <span>신규 할 일</span>
           </button>
@@ -153,12 +153,12 @@
     </section>
   </main>
 
-  <!-- MODAL 1: 신규 할 일 입력 팝업 -->
+  <!-- MODAL 1: 할 일 입력/수정 팝업 -->
   <div id="addTaskModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4 border border-slate-100">
       <div class="flex justify-between items-center border-b pb-3">
-        <h3 class="font-bold text-lg text-slate-900 flex items-center gap-2">
-          <i class="fa-solid fa-square-plus text-blue-600"></i> 신규 할 일 입력
+        <h3 id="addTaskModalTitle" class="font-bold text-lg text-slate-900 flex items-center gap-2">
+          <i class="fa-solid fa-square-plus text-blue-600"></i> <span>신규 할 일 입력</span>
         </h3>
         <button onclick="toggleAddTaskModal()" class="text-slate-400 hover:text-slate-600 transition"><i class="fa-solid fa-xmark text-lg"></i></button>
       </div>
@@ -204,11 +204,28 @@
         <div class="flex justify-end gap-2 pt-2 border-t mt-4">
           <button type="button" onclick="toggleAddTaskModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition">취소</button>
           <button type="submit" id="submitBtn" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-sm flex items-center gap-1.5">
-            <i class="fa-solid fa-plus"></i>
-            <span>등록하기</span>
+            <i id="submitBtnIcon" class="fa-solid fa-plus"></i>
+            <span id="submitBtnText">등록하기</span>
           </button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: 삭제 확인 모달 -->
+  <div id="confirmDeleteModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4 border border-slate-100 text-center">
+      <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto text-xl">
+        <i class="fa-solid fa-trash-can"></i>
+      </div>
+      <div>
+        <h3 class="font-bold text-lg text-slate-900">할 일 삭제</h3>
+        <p class="text-xs text-slate-500 mt-1.5">이 할 일을 정말 삭제하시겠습니까?<br>삭제된 데이터는 복구할 수 없습니다.</p>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button onclick="closeDeleteModal()" class="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition">취소</button>
+        <button onclick="executeDeleteTask()" class="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition shadow-sm">삭제하기</button>
+      </div>
     </div>
   </div>
 
@@ -292,6 +309,10 @@
     let tasks = [];
     let geminiApiKey = localStorage.getItem('geminiApiKey') || '';
 
+    // 현재 편집 중인 카드 ID 및 삭제 대기 ID
+    let currentEditTaskId = null;
+    let pendingDeleteTaskId = null;
+
     // Sample Fallback Data
     const sampleTasks = [
       { id: '1', title: '알고리즘 과제 제출', dueDate: getFormattedDate(0, '23:59'), category: '과제', status: '예정', estimatedTime: '2시간' },
@@ -314,6 +335,19 @@
       const now = new Date();
       now.setHours(18, 0, 0, 0);
       document.getElementById('taskDueDate').value = now.toISOString().slice(0, 16);
+
+      // 외부 영역 클릭 및 ESC 키로 더보기 드롭다운 메뉴 닫기
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.task-menu-container')) {
+          closeAllTaskMenus();
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closeAllTaskMenus();
+        }
+      });
 
       // Google Identity Services (GIS) 초기화
       if (window.google) {
@@ -370,7 +404,6 @@
       try {
         showAlert('구글 드라이브 연동 시트를 확인 중입니다...', 'info');
 
-        // 1. 기존 생성된 시트 검색
         if (!spreadsheetId) {
           const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=name='오늘뭐해_TaskManager'&mimeType='application/vnd.google-apps.spreadsheet'&trashed=false`, {
             headers: { Authorization: `Bearer ${accessToken}` }
@@ -380,7 +413,6 @@
           if (searchData.files && searchData.files.length > 0) {
             spreadsheetId = searchData.files[0].id;
           } else {
-            // 2. 시트가 없을 경우 자동 신규 생성
             showAlert('새로운 구글 시트를 자동으로 생성하는 중입니다...', 'info');
             const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
               method: 'POST',
@@ -396,7 +428,6 @@
             const createData = await createRes.json();
             spreadsheetId = createData.spreadsheetId;
 
-            // 헤더 행 삽입
             await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A1:F1?valueInputOption=USER_ENTERED`, {
               method: 'PUT',
               headers: {
@@ -418,7 +449,7 @@
       }
     }
 
-    // Tasks 불러오기 (Sheets API 사용)
+    // Tasks 불러오기
     async function fetchTasks() {
       if (!accessToken || !spreadsheetId) {
         tasks = [...sampleTasks];
@@ -433,7 +464,6 @@
         });
 
         if (res.status === 401) {
-          // Access Token 만료 시 다시 로그인 요청
           localStorage.removeItem('google_access_token');
           updateLoginUI(false);
           showAlert('인증이 만료되었습니다. 다시 로그인해 주세요.', 'error');
@@ -467,8 +497,50 @@
       document.getElementById('settingsModal').classList.toggle('hidden');
     }
 
-    function toggleAddTaskModal() {
-      document.getElementById('addTaskModal').classList.toggle('hidden');
+    // 폼 모달 열기/닫기 (mode: 'create' | 'edit')
+    function toggleAddTaskModal(mode = 'create', taskId = null) {
+      const modal = document.getElementById('addTaskModal');
+      const isOpening = modal.classList.contains('hidden');
+
+      if (isOpening) {
+        currentEditTaskId = (mode === 'edit') ? taskId : null;
+        const modalTitle = document.getElementById('addTaskModalTitle');
+        const submitBtnText = document.getElementById('submitBtnText');
+        const submitBtnIcon = document.getElementById('submitBtnIcon');
+
+        if (mode === 'edit' && taskId) {
+          const task = tasks.find(t => t.id === taskId);
+          if (task) {
+            modalTitle.querySelector('span').textContent = '할 일 수정';
+            submitBtnText.textContent = '수정 완료';
+            submitBtnIcon.className = 'fa-solid fa-check';
+
+            document.getElementById('taskTitle').value = task.title || '';
+            document.getElementById('taskCategory').value = task.category || '과제';
+            document.getElementById('taskStatus').value = task.status || '예정';
+            document.getElementById('taskEstimatedTime').value = task.estimatedTime || '';
+
+            // datetime-local 서식 변환 (YYYY-MM-DDTHH:mm)
+            if (task.dueDate) {
+              const formattedDateStr = task.dueDate.replace(' ', 'T').slice(0, 16);
+              document.getElementById('taskDueDate').value = formattedDateStr;
+            }
+          }
+        } else {
+          modalTitle.querySelector('span').textContent = '신규 할 일 입력';
+          submitBtnText.textContent = '등록하기';
+          submitBtnIcon.className = 'fa-solid fa-plus';
+
+          document.getElementById('addTaskForm').reset();
+          const now = new Date();
+          now.setHours(18, 0, 0, 0);
+          document.getElementById('taskDueDate').value = now.toISOString().slice(0, 16);
+        }
+      } else {
+        currentEditTaskId = null;
+      }
+
+      modal.classList.toggle('hidden');
     }
 
     function toggleAiModal() {
@@ -539,8 +611,24 @@
       }
     }
 
+    // 더보기 메뉴 제어 함수
+    function closeAllTaskMenus() {
+      document.querySelectorAll('.task-menu-dropdown').forEach(el => el.classList.add('hidden'));
+    }
+
+    function toggleTaskMenu(event, taskId) {
+      event.stopPropagation();
+      const menu = document.getElementById(`task-menu-${taskId}`);
+      const isHidden = menu.classList.contains('hidden');
+      closeAllTaskMenus();
+      if (isHidden) {
+        menu.classList.remove('hidden');
+      }
+    }
+
     // Render Tasks on Main Container
     function renderTasks() {
+      closeAllTaskMenus();
       const container = document.getElementById('taskList');
       const categoryFilter = document.getElementById('filterCategory').value;
       const statusFilter = document.getElementById('filterStatus').value;
@@ -595,10 +683,10 @@
         }
 
         const card = document.createElement('div');
-        card.className = `rounded-xl p-4 transition hover:shadow-md ${dDayInfo.border || ''} ${statusCardStyle} flex flex-col md:flex-row md:items-center justify-between gap-3`;
+        card.className = `rounded-xl p-4 transition hover:shadow-md ${dDayInfo.border || ''} ${statusCardStyle} flex flex-col md:flex-row md:items-center justify-between gap-3 relative`;
         
         card.innerHTML = `
-          <div class="flex-1 space-y-1.5">
+          <div class="flex-1 space-y-1.5 pr-8 md:pr-0">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${dDayInfo.colorClass}">${dDayInfo.text}</span>
               <span class="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded font-medium shrink-0 whitespace-nowrap">${escapeHtml(task.category || '기타')}</span>
@@ -610,19 +698,38 @@
             </div>
           </div>
 
-          <div class="flex items-center justify-between md:justify-end gap-3 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
+          <div class="flex items-center justify-between md:justify-end gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
             <select onchange="updateTaskStatus('${task.id}', this.value)" class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500">
               <option value="예정" ${task.status === '예정' ? 'selected' : ''}>예정</option>
               <option value="진행중" ${task.status === '진행중' ? 'selected' : ''}>진행중</option>
               <option value="완료" ${task.status === '완료' ? 'selected' : ''}>완료</option>
             </select>
+
+            <!-- 더보기 (⋮) 드롭다운 메뉴 컴포넌트 -->
+            <div class="relative task-menu-container">
+              <button onclick="toggleTaskMenu(event, '${task.id}')" title="더보기 메뉴" class="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition text-base active:bg-slate-200">
+                <i class="fa-solid fa-ellipsis-vertical"></i>
+              </button>
+
+              <div id="task-menu-${task.id}" class="task-menu-dropdown hidden absolute right-0 top-full mt-1 w-32 bg-white rounded-xl shadow-lg border border-slate-100 py-1.5 z-20 text-xs font-medium">
+                <button onclick="toggleAddTaskModal('edit', '${task.id}')" class="w-full text-left px-3.5 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition">
+                  <i class="fa-solid fa-pen-to-square text-slate-400"></i>
+                  <span>편집</span>
+                </button>
+                <div class="my-1 border-t border-slate-100"></div>
+                <button onclick="openDeleteModal('${task.id}')" class="w-full text-left px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition font-semibold">
+                  <i class="fa-solid fa-trash-can text-rose-500"></i>
+                  <span>삭제</span>
+                </button>
+              </div>
+            </div>
           </div>
         `;
         container.appendChild(card);
       });
     }
 
-    // Add Task Handler
+    // Add / Edit Task Handler
     async function handleAddTask(e) {
       e.preventDefault();
       const title = document.getElementById('taskTitle').value.trim();
@@ -637,38 +744,84 @@
       }
 
       const formattedDueDate = dueDateVal.replace('T', ' ');
-      const newTask = {
-        id: Date.now().toString(),
-        title,
-        dueDate: formattedDueDate,
-        category,
-        status,
-        estimatedTime
-      };
 
-      tasks.unshift(newTask);
+      if (currentEditTaskId) {
+        // [수정 모드] 기존 Task 업데이트
+        const task = tasks.find(t => t.id === currentEditTaskId);
+        if (task) {
+          task.title = title;
+          task.dueDate = formattedDueDate;
+          task.category = category;
+          task.status = status;
+          task.estimatedTime = estimatedTime;
+        }
+        showAlert('할 일이 수정되었습니다.', 'success');
+      } else {
+        // [신규 모드] 새로운 Task 생성
+        const newTask = {
+          id: Date.now().toString(),
+          title,
+          dueDate: formattedDueDate,
+          category,
+          status,
+          estimatedTime
+        };
+        tasks.unshift(newTask);
+        showAlert(accessToken && spreadsheetId ? '구글 시트에 동기화되었습니다.' : '할 일이 추가되었습니다 (로컬 저장)', 'success');
+      }
+
       renderTasks();
-      document.getElementById('addTaskForm').reset();
       toggleAddTaskModal();
 
+      // 구글 시트 전체 동기화 반영
       if (accessToken && spreadsheetId) {
-        try {
-          await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A:F:append?valueInputOption=USER_ENTERED`, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              values: [[newTask.id, newTask.title, newTask.dueDate, newTask.category, newTask.status, newTask.estimatedTime]]
-            })
-          });
-          showAlert('구글 시트에 동기화되었습니다.', 'success');
-        } catch (err) {
-          console.error(err);
-        }
-      } else {
-        showAlert('할 일이 추가되었습니다 (로컬 저장)', 'success');
+        syncTasksToSheet();
+      }
+    }
+
+    // 삭제 모달 열기/닫기/실행
+    function openDeleteModal(taskId) {
+      closeAllTaskMenus();
+      pendingDeleteTaskId = taskId;
+      document.getElementById('confirmDeleteModal').classList.remove('hidden');
+    }
+
+    function closeDeleteModal() {
+      pendingDeleteTaskId = null;
+      document.getElementById('confirmDeleteModal').classList.add('hidden');
+    }
+
+    async function executeDeleteTask() {
+      if (!pendingDeleteTaskId) return;
+
+      tasks = tasks.filter(t => t.id !== pendingDeleteTaskId);
+      renderTasks();
+      closeDeleteModal();
+      showAlert('할 일이 삭제되었습니다.', 'success');
+
+      if (accessToken && spreadsheetId) {
+        syncTasksToSheet();
+      }
+    }
+
+    // 구글 시트 데이터 동기화 (PUT)
+    async function syncTasksToSheet() {
+      if (!accessToken || !spreadsheetId) return;
+
+      const rawValues = tasks.map(t => [t.id, t.title, t.dueDate, t.category, t.status, t.estimatedTime]);
+      rawValues.unshift(['ID', 'Title', 'DueDate', 'Category', 'Status', 'EstimatedTime']);
+
+      try {
+        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A1:F${rawValues.length + 5}?valueInputOption=USER_ENTERED`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ values: rawValues })
+        });
+      } catch (err) {
+        console.error('시트 동기화 오류:', err);
       }
     }
 
@@ -678,24 +831,8 @@
       if (task) {
         task.status = newStatus;
         renderTasks();
-
         if (accessToken && spreadsheetId) {
-          // 시트 전체 갱신
-          const rawValues = tasks.map(t => [t.id, t.title, t.dueDate, t.category, t.status, t.estimatedTime]);
-          rawValues.unshift(['ID', 'Title', 'DueDate', 'Category', 'Status', 'EstimatedTime']);
-
-          try {
-            await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Tasks!A1:F${rawValues.length}?valueInputOption=USER_ENTERED`, {
-              method: 'PUT',
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({ values: rawValues })
-            });
-          } catch (err) {
-            console.error(err);
-          }
+          syncTasksToSheet();
         }
       }
     }
