@@ -463,10 +463,17 @@
 
       container.innerHTML = '';
 
-      const filtered = tasks.filter(t => {
+      let filtered = tasks.filter(t => {
         const matchCat = categoryFilter === 'ALL' || t.category === categoryFilter;
         const matchStat = statusFilter === 'ALL' || t.status === statusFilter;
         return matchCat && matchStat;
+      });
+
+      // '완료' 항목을 아래쪽으로 배치 정렬
+      filtered.sort((a, b) => {
+        if (a.status === '완료' && b.status !== '완료') return 1;
+        if (a.status !== '완료' && b.status === '완료') return -1;
+        return 0;
       });
 
       document.getElementById('taskCountBadge').textContent = `${filtered.length}개`;
@@ -489,15 +496,33 @@
           ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth()+1).padStart(2,'0')}-${String(parsedDate.getDate()).padStart(2,'0')} ${String(parsedDate.getHours()).padStart(2,'0')}:${String(parsedDate.getMinutes()).padStart(2,'0')}` 
           : (task.dueDate || '일시 미지정');
 
+        // 진행 상태별 동적 스타일 구성
+        let statusCardStyle = '';
+        let titleStyle = 'font-bold text-slate-900 text-base leading-snug break-all';
+
+        if (task.status === '진행중') {
+          // 진행중 > 선명한 브랜드/강조 테두리(1.5px solid #3B82F6) + 입체 그림자(box-shadow)
+          statusCardStyle = 'bg-white border-[1.5px] border-[#3B82F6] shadow-md shadow-blue-500/10';
+        } else if (task.status === '예정') {
+          // 예정 > 카드 배경 연한 회색(F4F5F7)
+          statusCardStyle = 'bg-[#F4F5F7] border border-slate-200/80 shadow-sm';
+        } else if (task.status === '완료') {
+          // 완료 > 카드 배경 연한 회색(#F1F5F9) + 투명도 0.68 + 제목 취소선 추가
+          statusCardStyle = 'bg-[#F1F5F9] opacity-[0.68] border border-slate-200/80 shadow-sm';
+          titleStyle += ' line-through text-slate-400';
+        } else {
+          statusCardStyle = 'bg-white border border-slate-200/80 shadow-sm';
+        }
+
         const card = document.createElement('div');
-        card.className = `bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 transition hover:shadow-md ${dDayInfo.border || ''} flex flex-col md:flex-row md:items-center justify-between gap-3`;
+        card.className = `rounded-xl p-4 transition hover:shadow-md ${dDayInfo.border || ''} ${statusCardStyle} flex flex-col md:flex-row md:items-center justify-between gap-3`;
         
         card.innerHTML = `
           <div class="flex-1 space-y-1.5">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${dDayInfo.colorClass}">${dDayInfo.text}</span>
               <span class="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded font-medium shrink-0 whitespace-nowrap">${escapeHtml(task.category || '기타')}</span>
-              <h3 class="font-bold text-slate-900 text-base leading-snug break-all">${escapeHtml(task.title)}</h3>
+              <h3 class="${titleStyle}">${escapeHtml(task.title)}</h3>
             </div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-0.5">
               <span class="whitespace-nowrap"><i class="fa-regular fa-clock text-slate-400 mr-1"></i>마감: ${dateDisplayStr}</span>
