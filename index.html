@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>오늘뭐해 - AI Task Manager</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome for Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Google Fonts Inter & Noto Sans KR -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Noto Sans KR', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#f0f7ff',
+              100: '#e0effe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+              800: '#1e40af',
+              900: '#1e3a8a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen flex flex-col">
+
+  <!-- Header & Settings Bar -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-4">
+      <div class="flex items-center space-x-3">
+        <div class="bg-gradient-to-tr from-blue-600 to-indigo-500 text-white p-2.5 rounded-xl shadow">
+          <i class="fa-solid fa-calendar-check text-xl"></i>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+            오늘뭐해 <span class="text-xs bg-blue-600/30 text-blue-300 border border-blue-400/30 px-2 py-0.5 rounded-full font-normal">AI Task Manager</span>
+          </h1>
+          <p class="text-xs text-slate-400">Google Sheets & Gemini AI 연동 스마트 플래너</p>
+        </div>
+      </div>
+
+      <!-- Settings & Controls -->
+      <div class="flex items-center gap-2">
+        <button id="toggleSettingsBtn" onclick="toggleSettingsModal()" class="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg text-sm transition border border-slate-700">
+          <i class="fa-solid fa-gear text-slate-400"></i>
+          <span>연동 설정</span>
+        </button>
+        <button onclick="fetchTasks()" class="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg text-sm transition border border-slate-700" title="새로고침">
+          <i class="fa-solid fa-arrows-rotate text-slate-400"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-5xl mx-auto px-4 py-6 flex-1 w-full">
+    <!-- Status Toast / Alert -->
+    <div id="statusAlert" class="hidden mb-4 p-4 rounded-xl text-sm flex items-center justify-between shadow-sm transition-all">
+      <span id="statusAlertText"></span>
+      <button onclick="hideStatusAlert()" class="text-slate-500 hover:text-slate-700"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <!-- Main Section: Single Column Clean Layout -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 sm:p-6 flex flex-col min-h-[650px]">
+      <div class="flex flex-wrap justify-between items-center pb-4 border-b border-slate-100 gap-3 mb-4">
+        <div class="flex items-center gap-2 sm:gap-3">
+          <div class="p-2 bg-blue-50 text-blue-600 rounded-lg shrink-0">
+            <i class="fa-solid fa-list-check text-xl"></i>
+          </div>
+          <div>
+            <h2 class="font-bold text-lg sm:text-xl text-slate-900 leading-tight">나의 할 일 목록</h2>
+            <p class="text-[11px] sm:text-xs text-slate-400">등록된 전체 일정을 관리하고 AI 추천을 받아보세요.</p>
+          </div>
+          <span id="taskCountBadge" class="bg-slate-100 text-slate-600 text-xs px-2.5 py-1 rounded-full font-semibold shrink-0 whitespace-nowrap ml-1">0개</span>
+        </div>
+
+        <!-- Popup Action Buttons -->
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <button onclick="toggleAddTaskModal()" class="flex-1 sm:flex-none justify-center flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition shadow-sm shadow-blue-200">
+            <i class="fa-solid fa-plus"></i>
+            <span>신규 할 일</span>
+          </button>
+          <button onclick="toggleAiModal()" class="flex-1 sm:flex-none justify-center flex items-center gap-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition shadow-sm">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+            <span>✨ AI 추천</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter & Sort Bar -->
+      <div class="flex flex-wrap gap-3 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-100">
+        <div class="flex items-center gap-2 flex-1 min-w-[160px]">
+          <span class="text-xs font-semibold text-slate-500 whitespace-nowrap">카테고리:</span>
+          <select id="filterCategory" onchange="renderTasks()" class="bg-white border border-slate-200 rounded-lg text-xs p-2 text-slate-700 focus:outline-none focus:border-blue-500 w-full">
+            <option value="ALL">전체 카테고리</option>
+            <option value="과제">과제</option>
+            <option value="공부">공부</option>
+            <option value="시험 준비">시험 준비</option>
+            <option value="개인">개인</option>
+            <option value="기타">기타</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2 flex-1 min-w-[160px]">
+          <span class="text-xs font-semibold text-slate-500 whitespace-nowrap">진행상태:</span>
+          <select id="filterStatus" onchange="renderTasks()" class="bg-white border border-slate-200 rounded-lg text-xs p-2 text-slate-700 focus:outline-none focus:border-blue-500 w-full">
+            <option value="ALL">전체 상태</option>
+            <option value="예정">예정</option>
+            <option value="진행중">진행중</option>
+            <option value="완료">완료</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Task List Container -->
+      <div id="taskList" class="flex-1 overflow-y-auto space-y-3 pr-1">
+        <!-- Dynamically populated cards -->
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL 1: 신규 할 일 입력 팝업 -->
+  <div id="addTaskModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4 border border-slate-100">
+      <div class="flex justify-between items-center border-b pb-3">
+        <h3 class="font-bold text-lg text-slate-900 flex items-center gap-2">
+          <i class="fa-solid fa-square-plus text-blue-600"></i> 신규 할 일 입력
+        </h3>
+        <button onclick="toggleAddTaskModal()" class="text-slate-400 hover:text-slate-600 transition"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <form id="addTaskForm" onsubmit="handleAddTask(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">할 일 제목 (Title) <span class="text-red-500">*</span></label>
+          <input type="text" id="taskTitle" required placeholder="예: 컴퓨터구조 레포트 제출" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">마감일 & 시간 (Due Date & Time) <span class="text-red-500">*</span></label>
+          <input type="datetime-local" id="taskDueDate" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">카테고리</label>
+            <select id="taskCategory" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
+              <option value="과제">과제</option>
+              <option value="공부">공부</option>
+              <option value="시험 준비">시험 준비</option>
+              <option value="개인">개인</option>
+              <option value="기타">기타</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">진행 상태</label>
+            <select id="taskStatus" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
+              <option value="예정">예정</option>
+              <option value="진행중">진행중</option>
+              <option value="완료">완료</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">예상 소요 시간 (선택)</label>
+          <input type="text" id="taskEstimatedTime" placeholder="예: 1시간 30분" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition">
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t mt-4">
+          <button type="button" onclick="toggleAddTaskModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition">취소</button>
+          <button type="submit" id="submitBtn" class="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-sm flex items-center gap-1.5">
+            <i class="fa-solid fa-plus"></i>
+            <span>등록하기</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Gemini AI 우선순위 추천 팝업 -->
+  <div id="aiModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4 border border-slate-100 flex flex-col max-h-[90vh]">
+      <div class="flex justify-between items-center border-b pb-3 shrink-0">
+        <h3 class="font-bold text-lg text-slate-900 flex items-center gap-2">
+          <i class="fa-solid fa-wand-magic-sparkles text-indigo-600"></i> Gemini AI 우선순위 추천
+        </h3>
+        <button onclick="toggleAiModal()" class="text-slate-400 hover:text-slate-600 transition"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <!-- AI Controls -->
+      <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200/70 shrink-0 space-y-2">
+        <label class="block text-xs font-semibold text-slate-600">오늘 가용 시간 (Available Time Today)</label>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input type="text" id="availableTime" placeholder="예: 3시간 30분" value="4시간" class="w-full sm:flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition">
+          <button onclick="runAiPriority()" id="aiBtn" class="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white px-4 py-2.5 sm:py-2 rounded-lg text-sm font-semibold transition flex items-center justify-center gap-2 shadow-sm shrink-0">
+            <i class="fa-solid fa-sparkles"></i>
+            <span>✨ AI 분석 실행</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- AI Results Container -->
+      <div class="flex-1 overflow-hidden flex flex-col min-h-[300px]">
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="font-bold text-slate-800 text-sm">오늘의 추천 스케줄</h4>
+          <span id="aiStatusBadge" class="text-xs text-slate-400 font-normal">분석 대기 중</span>
+        </div>
+
+        <div id="aiScheduleList" class="flex-1 overflow-y-auto space-y-3 pr-1">
+          <div class="h-full flex flex-col items-center justify-center text-center text-slate-400 p-6 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+            <i class="fa-solid fa-robot text-4xl mb-3 text-slate-300"></i>
+            <p class="text-sm font-medium">‘✨ AI 분석 실행’ 버튼을 누르면<br>오늘의 최적 스케줄이 계산됩니다.</p>
+            <p class="text-xs text-slate-400 mt-1">D-Day 긴급도와 마감 시간을 AI가 통합 분석합니다.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end pt-2 border-t shrink-0">
+        <button onclick="toggleAiModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings (GAS Web App & Gemini API Key) -->
+  <div id="settingsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4">
+      <div class="flex justify-between items-center border-b pb-3">
+        <h3 class="font-bold text-lg text-slate-900 flex items-center gap-2">
+          <i class="fa-solid fa-sliders text-blue-600"></i> 연동 설정 (API & GAS)
+        </h3>
+        <button onclick="toggleSettingsModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark text-lg"></i></button>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Google Apps Script (GAS) 웹앱 URL</label>
+          <input type="text" id="settingGasUrl" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+          <p class="text-[11px] text-slate-400 mt-1">입력하지 않으면 데모용 샘플 데이터로 작동합니다.</p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Gemini API Key (선택)</label>
+          <input type="password" id="settingGeminiApiKey" placeholder="AI-zaSy..." class="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+          <p class="text-[11px] text-slate-400 mt-1">공란 시 Canvas 내장 Gemini 서비스 API가 자동 호출됩니다.</p>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button onclick="toggleSettingsModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold">취소</button>
+        <button onclick="saveSettings()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm">저장하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JavaScript App Logic -->
+  <script>
+    // State Variables
+    let tasks = [];
+    let gasWebUrl = localStorage.getItem('gasWebUrl') || '';
+    let geminiApiKey = localStorage.getItem('geminiApiKey') || '';
+
+    // Sample Fallback Data (Student Categories)
+    const sampleTasks = [
+      { id: '1', title: '알고리즘 과제 제출', dueDate: getFormattedDate(0, '23:59'), category: '과제', status: '예정', estimatedTime: '2시간' },
+      { id: '2', title: '운영체제 중간고사 공부', dueDate: getFormattedDate(2, '10:00'), category: '시험 준비', status: '진행중', estimatedTime: '3시간' },
+      { id: '3', title: '토익 단어 암기', dueDate: getFormattedDate(5, '18:00'), category: '공부', status: '예정', estimatedTime: '1시간' },
+      { id: '4', title: '동아리 신입부원 환영회', dueDate: getFormattedDate(7, '19:00'), category: '개인', status: '예정', estimatedTime: '2시간' }
+    ];
+
+    // Helper for sample date calculation
+    function getFormattedDate(daysFromNow, timeStr) {
+      const d = new Date();
+      d.setDate(d.getDate() + daysFromNow);
+      const datePart = d.toISOString().split('T')[0];
+      return `${datePart} ${timeStr}`;
+    }
+
+    // Initialize App
+    window.onload = function() {
+      // Load saved settings to modal inputs
+      document.getElementById('settingGasUrl').value = gasWebUrl;
+      document.getElementById('settingGeminiApiKey').value = geminiApiKey;
+
+      // Set default datetime to today 18:00
+      const now = new Date();
+      now.setHours(18, 0, 0, 0);
+      document.getElementById('taskDueDate').value = now.toISOString().slice(0, 16);
+
+      // Fetch Tasks
+      fetchTasks();
+    };
+
+    // Modal Handlers
+    function toggleSettingsModal() {
+      const modal = document.getElementById('settingsModal');
+      modal.classList.toggle('hidden');
+    }
+
+    function toggleAddTaskModal() {
+      const modal = document.getElementById('addTaskModal');
+      modal.classList.toggle('hidden');
+    }
+
+    function toggleAiModal() {
+      const modal = document.getElementById('aiModal');
+      modal.classList.toggle('hidden');
+    }
+
+    function saveSettings() {
+      gasWebUrl = document.getElementById('settingGasUrl').value.trim();
+      geminiApiKey = document.getElementById('settingGeminiApiKey').value.trim();
+
+      localStorage.setItem('gasWebUrl', gasWebUrl);
+      localStorage.setItem('geminiApiKey', geminiApiKey);
+
+      toggleSettingsModal();
+      showAlert('연동 설정이 저장되었습니다.', 'success');
+      fetchTasks();
+    }
+
+    // Alert helper
+    function showAlert(msg, type = 'info', persistent = false) {
+      const alertBox = document.getElementById('statusAlert');
+      const alertText = document.getElementById('statusAlertText');
+      alertBox.classList.remove('hidden', 'bg-blue-100', 'text-blue-800', 'bg-emerald-100', 'text-emerald-800', 'bg-amber-100', 'text-amber-800', 'bg-rose-100', 'text-rose-800');
+      
+      if(type === 'success') alertBox.classList.add('bg-emerald-100', 'text-emerald-800');
+      else if(type === 'error') alertBox.classList.add('bg-rose-100', 'text-rose-800');
+      else alertBox.classList.add('bg-blue-100', 'text-blue-800');
+
+      alertText.textContent = msg;
+
+      // Clear existing timeout if any
+      if (window.alertTimeout) {
+        clearTimeout(window.alertTimeout);
+      }
+
+      // persistent 옵션이 true이거나 success가 아닌 경우(미연동/에러)는 지속적으로 노출
+      if (!persistent && type === 'success') {
+        window.alertTimeout = setTimeout(() => { hideStatusAlert(); }, 4000);
+      }
+    }
+
+    function hideStatusAlert() {
+      document.getElementById('statusAlert').classList.add('hidden');
+    }
+
+    // Parse Due Date Safely
+    function parseDueDate(raw) {
+      if (!raw) return null;
+      let str = String(raw).trim();
+
+      // "2026-11-30 9:00" -> "2026-11-30T09:00" 형태로 정규화
+      const match = str.match(/^(\d{4}-\d{1,2}-\d{1,2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+      if (match) {
+        const [, datePart, hh, mm, ss = "00"] = match;
+        const [y, m, d] = datePart.split("-").map(v => v.padStart(2, "0"));
+        str = `${y}-${m}-${d}T${hh.padStart(2, "0")}:${mm}:${ss}`;
+      }
+
+      const parsed = new Date(str);
+      return isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    // D-Day & Urgency Logic
+    function calculateDDay(dueDateStr) {
+      const due = parseDueDate(dueDateStr);
+      if (!due) return { text: 'D-?', days: 99, colorClass: 'bg-slate-200 text-slate-700 border-slate-300' };
+      
+      const now = new Date();
+      now.setHours(0,0,0,0);
+      
+      const dueDayOnly = new Date(due);
+      dueDayOnly.setHours(0,0,0,0);
+
+      const diffTime = dueDayOnly - now;
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+      if (diffDays < 0) {
+        return { text: `D+${Math.abs(diffDays)}`, days: diffDays, colorClass: 'bg-rose-600 text-white border-rose-700 font-bold', border: 'border-l-4 border-l-rose-600' };
+      } else if (diffDays >= 0 && diffDays <= 2) {
+        // Red Theme (D-0 ~ D-2)
+        return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-rose-500 text-white border-rose-600 font-bold', border: 'border-l-4 border-l-rose-500' };
+      } else if (diffDays >= 3 && diffDays <= 6) {
+        // Orange Theme (D-3 ~ D-6)
+        return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-amber-500 text-white border-amber-600 font-bold', border: 'border-l-4 border-l-amber-500' };
+      } else {
+        // Blue Theme (D-7+)
+        return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-blue-500 text-white border-blue-600 font-bold', border: 'border-l-4 border-l-blue-500' };
+      }
+    }
+
+    // Fetch Tasks from GAS or Fallback
+    async function fetchTasks() {
+      if (!gasWebUrl) {
+        showAlert('GAS URL이 등록되지 않아 샘플 데이터 모드로 동작합니다.', 'info', true);
+        tasks = [...sampleTasks];
+        renderTasks();
+        return;
+      }
+
+      try {
+        showAlert('구글 시트에서 할 일을 불러오는 중...', 'info');
+        // Handle potential Google Redirects
+        const fetchUrl = `${gasWebUrl}?action=getTasks`;
+        const res = await fetch(fetchUrl, { redirect: 'follow' });
+        
+        if (!res.ok) {
+          throw new Error(`HTTP Error Status: ${res.status}`);
+        }
+
+        const json = await res.json();
+        
+        if (json.status === 'success' && Array.isArray(json.data)) {
+          tasks = json.data;
+          renderTasks();
+          showAlert('구글 시트의 최신 목록을 불러왔습니다.', 'success');
+        } else {
+          throw new Error('JSON 응답 형식 오류: ' + JSON.stringify(json));
+        }
+      } catch (err) {
+        console.warn('GAS Fetch failed, using fallback:', err);
+        showAlert(`GAS 연결 실패: 웹앱 액세스 권한(모든 사용자) 및 시트 탭 이름(Tasks)을 확인해 주세요.`, 'error', true);
+        tasks = [...sampleTasks];
+        renderTasks();
+      }
+    }
+
+    // Render Tasks on Main Container
+    function renderTasks() {
+      const container = document.getElementById('taskList');
+      const categoryFilter = document.getElementById('filterCategory').value;
+      const statusFilter = document.getElementById('filterStatus').value;
+
+      container.innerHTML = '';
+
+      const filtered = tasks.filter(t => {
+        const matchCat = categoryFilter === 'ALL' || t.category === categoryFilter;
+        const matchStat = statusFilter === 'ALL' || t.status === statusFilter;
+        return matchCat && matchStat;
+      });
+
+      document.getElementById('taskCountBadge').textContent = `${filtered.length}개`;
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-16 text-slate-400">
+            <i class="fa-solid fa-inbox text-4xl mb-3 text-slate-300"></i>
+            <p class="text-base font-medium">등록된 할 일이 없습니다.</p>
+            <p class="text-xs text-slate-400 mt-1">상단의 '+ 신규 할 일' 버튼을 통해 새로 추가해 보세요.</p>
+          </div>
+        `;
+        return;
+      }
+
+      filtered.forEach(task => {
+        const dDayInfo = calculateDDay(task.dueDate);
+        const parsedDate = parseDueDate(task.dueDate);
+        const dateDisplayStr = parsedDate 
+          ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth()+1).padStart(2,'0')}-${String(parsedDate.getDate()).padStart(2,'0')} ${String(parsedDate.getHours()).padStart(2,'0')}:${String(parsedDate.getMinutes()).padStart(2,'0')}` 
+          : (task.dueDate || '일시 미지정');
+
+        const card = document.createElement('div');
+        card.className = `bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 transition hover:shadow-md ${dDayInfo.border || ''} flex flex-col md:flex-row md:items-center justify-between gap-3`;
+        
+        card.innerHTML = `
+          <div class="flex-1 space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap ${dDayInfo.colorClass}">${dDayInfo.text}</span>
+              <span class="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded font-medium shrink-0 whitespace-nowrap">${escapeHtml(task.category || '기타')}</span>
+              <h3 class="font-bold text-slate-900 text-base leading-snug break-all">${escapeHtml(task.title)}</h3>
+            </div>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-0.5">
+              <span class="whitespace-nowrap"><i class="fa-regular fa-clock text-slate-400 mr-1"></i>마감: ${dateDisplayStr}</span>
+              ${task.estimatedTime ? `<span class="whitespace-nowrap"><i class="fa-solid fa-hourglass-half text-slate-400 mr-1"></i>소요: ${escapeHtml(task.estimatedTime)}</span>` : ''}
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between md:justify-end gap-3 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
+            <select onchange="updateTaskStatus('${task.id}', this.value)" class="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500">
+              <option value="예정" ${task.status === '예정' ? 'selected' : ''}>예정</option>
+              <option value="진행중" ${task.status === '진행중' ? 'selected' : ''}>진행중</option>
+              <option value="완료" ${task.status === '완료' ? 'selected' : ''}>완료</option>
+            </select>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    // Add Task Handler
+    async function handleAddTask(e) {
+      e.preventDefault();
+      const title = document.getElementById('taskTitle').value.trim();
+      const dueDateVal = document.getElementById('taskDueDate').value; // YYYY-MM-THH:mm
+      const category = document.getElementById('taskCategory').value;
+      const status = document.getElementById('taskStatus').value;
+      const estimatedTime = document.getElementById('taskEstimatedTime').value.trim() || '1시간';
+
+      if (!title || !dueDateVal) {
+        showAlert('제목과 마감일을 모두 입력해 주세요.', 'error');
+        return;
+      }
+
+      // Format date for GS: YYYY-MM-DD HH:mm
+      const formattedDueDate = dueDateVal.replace('T', ' ');
+
+      const newTask = {
+        id: Date.now().toString(),
+        title,
+        dueDate: formattedDueDate,
+        category,
+        status,
+        estimatedTime
+      };
+
+      // Local optimistic update
+      tasks.unshift(newTask);
+      renderTasks();
+      document.getElementById('addTaskForm').reset();
+      
+      // Close Modal
+      toggleAddTaskModal();
+      
+      // Reset datetime default
+      const now = new Date();
+      now.setHours(18, 0, 0, 0);
+      document.getElementById('taskDueDate').value = now.toISOString().slice(0, 16);
+
+      if (!gasWebUrl) {
+        showAlert('새 할 일이 추가되었습니다 (로컬 테스트)', 'success');
+        return;
+      }
+
+      try {
+        const btn = document.getElementById('submitBtn');
+        btn.disabled = true;
+        btn.innerText = '저장 중...';
+
+        await fetch(gasWebUrl, {
+          method: 'POST',
+          mode: 'no-cors', // Standard GAS Web App CORS workaround
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'addTask', task: newTask })
+        });
+
+        showAlert('구글 시트에 성공적으로 저장되었습니다.', 'success');
+      } catch (err) {
+        console.error('GAS Save Error:', err);
+        showAlert('구글 시트 저장 실패 (로컬 데이터만 반영됨)', 'error');
+      } finally {
+        const btn = document.getElementById('submitBtn');
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-plus"></i> <span>등록하기</span>`;
+      }
+    }
+
+    // Update Status
+    async function updateTaskStatus(id, newStatus) {
+      const task = tasks.find(t => t.id === id);
+      if (task) {
+        task.status = newStatus;
+        renderTasks();
+
+        if (gasWebUrl) {
+          try {
+            await fetch(gasWebUrl, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'updateStatus', id, status: newStatus })
+            });
+          } catch(e) {
+            console.error(e);
+          }
+        }
+      }
+    }
+
+    // Run Gemini AI Priority Schedule
+    async function runAiPriority() {
+      const availableTime = document.getElementById('availableTime').value.trim() || '4시간';
+      const activeTasks = tasks.filter(t => t.status !== '완료');
+
+      if (activeTasks.length === 0) {
+        showAlert('처리할 예정/진행중 할 일이 없습니다!', 'info');
+        return;
+      }
+
+      const aiBtn = document.getElementById('aiBtn');
+      const aiStatusBadge = document.getElementById('aiStatusBadge');
+      const scheduleContainer = document.getElementById('aiScheduleList');
+
+      aiBtn.disabled = true;
+      aiBtn.classList.add('opacity-75');
+      aiStatusBadge.textContent = 'Gemini AI 분석 중...';
+
+      scheduleContainer.innerHTML = `
+        <div class="h-full flex flex-col items-center justify-center py-12 text-center text-slate-500 space-y-3">
+          <i class="fa-solid fa-spinner fa-spin text-3xl text-indigo-600"></i>
+          <p class="text-sm font-medium">오늘의 가용시간(${availableTime})과 D-Day를 기준으로<br>최적의 스케줄을 계산하는 중입니다...</p>
+        </div>
+      `;
+
+      // Construct Prompt
+      const systemPrompt = `당신은 세계 최고의 개인 생산성 관리 AI 코치입니다.
+사용자의 할 일 목록과 오늘 가용 시간을 바탕으로 오늘 당장 실행해야 하는 최적의 우선순위 스케줄을 만들어주세요.
+
+반드시 지정된 JSON 형식으로만 답변해야 합니다.
+JSON 스키마:
+[
+  {
+    "order": 1,
+    "taskTitle": "할 일 제목",
+    "allocatedTime": "배정 소요시간(예: 1시간)",
+    "importance": 3, // 1~3 (1: 보통, 2: 중요, 3: 매우 중요)
+    "reason": "추천 사유 및 실행 팁 한 줄 요약"
+  }
+]`;
+
+      const userPrompt = `오늘 사용 가능한 가용 시간: ${availableTime}
+현재 등록된 할 일 목록:
+${JSON.stringify(activeTasks, null, 2)}
+
+우선순위 결정 규칙:
+1. D-Day 긴급도 (D-0, D-1 최우선)
+2. 중요도 및 마감 시각
+3. 오늘 가용 시간 내에 수행 가능한 현실적인 배치`;
+
+      try {
+        const apiKeyParam = geminiApiKey || '';
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKeyParam}`;
+
+        const payload = {
+          contents: [{ parts: [{ text: userPrompt }] }],
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          generationConfig: {
+            responseMimeType: "application/json"
+          }
+        };
+
+        const response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+          throw new Error(`API HTTP error status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        const jsonText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+        if (!jsonText) throw new Error('AI 응답이 올바르지 않습니다.');
+
+        const scheduleList = JSON.parse(jsonText);
+        renderAiSchedule(scheduleList);
+
+        aiStatusBadge.textContent = 'AI 추천 완료';
+        showAlert('AI가 오늘의 최적 스케줄을 생성했습니다!', 'success');
+
+      } catch (err) {
+        console.error('Gemini API Error:', err);
+        showAlert('Gemini API 호출 실패. 로컬 추천 로직으로 대체합니다.', 'error');
+        // Fallback Rule-based AI Recommendation
+        renderAiFallbackSchedule(activeTasks);
+        aiStatusBadge.textContent = '기본 추천 완료';
+      } finally {
+        aiBtn.disabled = false;
+        aiBtn.classList.remove('opacity-75');
+      }
+    }
+
+    // Render AI Generated Schedule
+    function renderAiSchedule(schedule) {
+      const container = document.getElementById('aiScheduleList');
+      container.innerHTML = '';
+
+      schedule.forEach(item => {
+        // Find matching task for metadata
+        const origTask = tasks.find(t => t.title === item.taskTitle) || {};
+        const dDayInfo = calculateDDay(origTask.dueDate || '');
+        const stars = '★'.repeat(item.importance || 2);
+
+        const card = document.createElement('div');
+        card.className = `bg-gradient-to-r from-slate-50 to-indigo-50/30 rounded-xl p-4 shadow-sm border border-indigo-100 space-y-2`;
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0">${item.order}</span>
+              <h4 class="font-bold text-slate-900 text-sm leading-snug">${escapeHtml(item.taskTitle)}</h4>
+            </div>
+            <span class="text-xs px-2 py-0.5 rounded-md border ${dDayInfo.colorClass}">${dDayInfo.text}</span>
+          </div>
+
+          <div class="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-200/60">
+            <div class="flex items-center gap-3">
+              <span><i class="fa-regular fa-clock text-indigo-500 mr-1"></i>소요: ${escapeHtml(item.allocatedTime || '1시간')}</span>
+              <span class="text-amber-500 font-bold">중요도 ${stars}</span>
+            </div>
+            <span class="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded text-[11px] font-semibold">${escapeHtml(origTask.category || '기타')}</span>
+          </div>
+
+          <p class="text-xs text-indigo-900 bg-white/80 p-2 rounded-lg border border-indigo-100 mt-1">
+            <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i>${escapeHtml(item.reason || '마감일 및 중요도에 따른 추천')}
+          </p>
+        `;
+
+        container.appendChild(card);
+      });
+    }
+
+    // Fallback AI Schedule renderer
+    function renderAiFallbackSchedule(activeTasks) {
+      const container = document.getElementById('aiScheduleList');
+      container.innerHTML = '';
+
+      // Sort by D-day (Urgency)
+      const sorted = [...activeTasks].sort((a,b) => {
+        return calculateDDay(a.dueDate).days - calculateDDay(b.dueDate).days;
+      });
+
+      sorted.forEach((task, idx) => {
+        const dDayInfo = calculateDDay(task.dueDate);
+        const card = document.createElement('div');
+        card.className = `bg-white rounded-xl p-4 shadow-sm border border-slate-200 space-y-2`;
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full bg-slate-700 text-white font-bold text-xs flex items-center justify-center">${idx + 1}</span>
+              <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(task.title)}</h4>
+            </div>
+            <span class="text-xs px-2 py-0.5 rounded-md border ${dDayInfo.colorClass}">${dDayInfo.text}</span>
+          </div>
+          <div class="flex items-center justify-between text-xs text-slate-500 pt-1">
+            <span>소요 예상: ${escapeHtml(task.estimatedTime || '1시간')}</span>
+            <span class="text-amber-500 font-bold">중요도 ★★☆</span>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    // Utility: HTML Escape
+    function escapeHtml(str) {
+      if(!str) return '';
+      return str.replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
