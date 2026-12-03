@@ -576,15 +576,12 @@
     }
 
     /**
-     * [날짜 파싱 방어 코드]
-     * 구글 시트 또는 입력 폼에서 넘어온 다양한 날짜 서식(YYYY-MM-DD HH:mm, ISO 등)을
-     * 브라우저/타임존 이슈 없이 안전하게 Date 객체로 변환하고 타임스탬프를 반환합니다.
+     * 날짜 파싱 방어 코드
      */
     function parseDueDate(raw) {
       if (!raw) return null;
       let str = String(raw).trim();
       
-      // YYYY-MM-DD HH:mm 또는 YYYY-MM-DD HH:mm:ss 형식 처리
       const match = str.match(/^(\d{4})-\d{1,2}-\d{1,2}[T\s]+\d{1,2}:\d{2}(?::\d{2})?/);
       if (match) {
         str = str.replace(' ', 'T');
@@ -594,9 +591,18 @@
       return isNaN(parsed.getTime()) ? null : parsed;
     }
 
-    function calculateDDay(dueDateStr) {
+    /**
+     * D-Day 계산 및 스타일 생성 함수 (수정 반영)
+     * - status: 카드 상태 ('예정', '진행중', '완료')
+     */
+    function calculateDDay(dueDateStr, status) {
       const due = parseDueDate(dueDateStr);
-      if (!due) return { text: 'D-?', days: 999999, colorClass: 'bg-slate-200 text-slate-700 border-slate-300' };
+      if (!due) {
+        if (status === '완료') {
+          return { text: '완료', days: 0, colorClass: 'bg-emerald-600 text-white border-emerald-700 font-bold', border: 'border-l-4 border-l-emerald-600' };
+        }
+        return { text: 'D-?', days: 999999, colorClass: 'bg-slate-200 text-slate-700 border-slate-300', border: '' };
+      }
       
       const now = new Date();
       now.setHours(0,0,0,0);
@@ -606,9 +612,30 @@
       const diffTime = dueDayOnly - now;
       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
+      // 1. 상태가 '완료'인 경우
+      if (status === '완료') {
+        const borderStyle = 'border-l-4 border-l-emerald-600';
+        if (diffDays < 0) {
+          // 완료 + 마감일 지남(D+ 대상) -> 배지 텍스트를 '완료'로 표시
+          return { text: '완료', days: diffDays, colorClass: 'bg-emerald-600 text-white border-emerald-700 font-bold', border: borderStyle };
+        } else {
+          // 완료 + 마감일 전/당일 -> 기존 동작 유지 (D-Day 배지 표시)
+          let colorClass = 'bg-blue-500 text-white border-blue-600 font-bold';
+          if (diffDays === 0) colorClass = 'bg-rose-500 text-white border-rose-600 font-bold';
+          else if (diffDays >= 1 && diffDays <= 2) colorClass = 'bg-rose-500 text-white border-rose-600 font-bold';
+          else if (diffDays >= 3 && diffDays <= 6) colorClass = 'bg-amber-500 text-white border-amber-600 font-bold';
+          
+          const textStr = diffDays === 0 ? 'D-Day' : `D-${diffDays}`;
+          return { text: textStr, days: diffDays, colorClass: colorClass, border: borderStyle };
+        }
+      }
+
+      // 2. 상태가 '완료'가 아닌 경우 (마감일 기준 D-, D-Day, D+ 계산)
       if (diffDays < 0) {
         return { text: `D+${Math.abs(diffDays)}`, days: diffDays, colorClass: 'bg-rose-600 text-white border-rose-700 font-bold', border: 'border-l-4 border-l-rose-600' };
-      } else if (diffDays >= 0 && diffDays <= 2) {
+      } else if (diffDays === 0) {
+        return { text: 'D-Day', days: diffDays, colorClass: 'bg-rose-500 text-white border-rose-600 font-bold', border: 'border-l-4 border-l-rose-500' };
+      } else if (diffDays >= 1 && diffDays <= 2) {
         return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-rose-500 text-white border-rose-600 font-bold', border: 'border-l-4 border-l-rose-500' };
       } else if (diffDays >= 3 && diffDays <= 6) {
         return { text: `D-${diffDays}`, days: diffDays, colorClass: 'bg-amber-500 text-white border-amber-600 font-bold', border: 'border-l-4 border-l-amber-500' };
@@ -633,31 +660,20 @@
     }
 
     /**
-     * [마감일순 정렬 핵심 함수]
-     * 원본 `tasks` 배열을 변형시키지 않도록 복사본(`[...items]`)을 사용합니다.
-     * 
-     * [정렬 규칙]
-     * 1. 진행상태 '완료' 항목: 최하단 배치 (사용자가 완료된 항목보다 남은 할 일을 우선 확인하기 위함)
-     * 2. 미완료 항목 간 정렬:
-     *    - 이미 지난 마감일(D+n, 과거 시간): 가장 시급한 항목으로 간주하여 상단에 배치하며, 지연된 순서대로 정렬
-     *    - 마감 미지정 항목: 유효한 마감일을 가진 항목들 아래(최하단 근처) 배치
-     *    - 마감일이 같은 날인 경우: 마감 시간(HH:mm)이 빠른 순서로 오름차순 정렬
+     * 마감일순 정렬 함수
      */
     function sortTasksByDueDate(items) {
       return [...items].sort((a, b) => {
-        // [규칙 1] '완료' 상태 항목은 항상 맨 아래로 이동
         if (a.status === '완료' && b.status !== '완료') return 1;
         if (a.status !== '완료' && b.status === '완료') return -1;
 
         const dateA = parseDueDate(a.dueDate);
         const dateB = parseDueDate(b.dueDate);
 
-        // [규칙 2] 마감 미지정 항목 처리: 유효한 날짜가 없는 항목은 맨 아래로 보냄
         if (!dateA && !dateB) return 0;
         if (!dateA) return 1;
         if (!dateB) return -1;
 
-        // [규칙 3] 타임스탬프(getTime) 비교를 통한 오름차순 정렬 (남은 시간이 적거나 마감 시각이 빠른 순)
         return dateA.getTime() - dateB.getTime();
       });
     }
@@ -678,7 +694,7 @@
         return matchCat && matchStat;
       });
 
-      // 2. 필터 적용 후 마감 임박순 정렬 유지 (원본 배열 변이 방지)
+      // 2. 필터 적용 후 마감 임박순 정렬 유지
       const sortedTasks = sortTasksByDueDate(filtered);
 
       document.getElementById('taskCountBadge').textContent = `${sortedTasks.length}개`;
@@ -695,7 +711,7 @@
       }
 
       sortedTasks.forEach(task => {
-        const dDayInfo = calculateDDay(task.dueDate);
+        const dDayInfo = calculateDDay(task.dueDate, task.status);
         const parsedDate = parseDueDate(task.dueDate);
         const dateDisplayStr = parsedDate 
           ? `${parsedDate.getFullYear()}-${String(parsedDate.getMonth()+1).padStart(2,'0')}-${String(parsedDate.getDate()).padStart(2,'0')} ${String(parsedDate.getHours()).padStart(2,'0')}:${String(parsedDate.getMinutes()).padStart(2,'0')}` 
@@ -803,8 +819,9 @@
         showAlert(accessToken && spreadsheetId ? '구글 시트에 동기화되었습니다.' : '할 일이 추가되었습니다 (로컬 저장)', 'success');
       }
 
-      renderTasks();
+      // 모달을 닫고 목록을 재렌더링
       toggleAddTaskModal();
+      renderTasks();
 
       // 구글 시트 전체 동기화 반영
       if (accessToken && spreadsheetId) {
@@ -858,7 +875,7 @@
       }
     }
 
-    // Update Task Status
+    // Update Task Status (상태 변경 시 리렌더링 즉시 수행)
     async function updateTaskStatus(id, newStatus) {
       const task = tasks.find(t => t.id === id);
       if (task) {
@@ -956,7 +973,7 @@ ${JSON.stringify(activeTasks, null, 2)}`;
 
       schedule.forEach(item => {
         const origTask = tasks.find(t => t.title === item.taskTitle) || {};
-        const dDayInfo = calculateDDay(origTask.dueDate || '');
+        const dDayInfo = calculateDDay(origTask.dueDate || '', origTask.status || '');
         const stars = '★'.repeat(item.importance || 2);
 
         const card = document.createElement('div');
@@ -987,10 +1004,6 @@ ${JSON.stringify(activeTasks, null, 2)}`;
       });
     }
 
-    /**
-     * AI 실패 시 로컬 Fallback 추천 스케줄 렌더링
-     * 마감일순 정렬 함수를 활용합니다.
-     */
     function renderAiFallbackSchedule(activeTasks) {
       const container = document.getElementById('aiScheduleList');
       container.innerHTML = '';
@@ -998,7 +1011,7 @@ ${JSON.stringify(activeTasks, null, 2)}`;
       const sorted = sortTasksByDueDate(activeTasks);
 
       sorted.forEach((task, idx) => {
-        const dDayInfo = calculateDDay(task.dueDate);
+        const dDayInfo = calculateDDay(task.dueDate, task.status);
         const card = document.createElement('div');
         card.className = `bg-white rounded-xl p-4 shadow-sm border border-slate-200 space-y-2`;
 
